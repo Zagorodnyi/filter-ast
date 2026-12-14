@@ -1,7 +1,7 @@
 import { FilterError } from "./FilterError";
 import type { Operator, ParsedOperator } from "./types";
 
-type Primitive = string | number | bigint | boolean | null;
+type Primitive = string | boolean | null;
 
 interface OperatorConfig {
   readonly operator: ParsedOperator;
@@ -12,17 +12,30 @@ const TAB = 9;
 const CARRIAGE_RETURN = 13;
 const SPACE = 32;
 const QUOTE = 34;
+const COMMA = 44;
 const MINUS = 45;
 const ZERO = 48;
 const NINE = 57;
 const BACKSLASH = 92;
 const LOWER_B = 98;
+const LOWER_F = 102;
 const LOWER_N = 110;
 const LOWER_O = 111;
+const LOWER_T = 116;
 const LOWER_X = 120;
+const NO_BREAK_SPACE = 0xa0;
+const OGHAM_SPACE = 0x1680;
+const EN_QUAD = 0x2000;
+const HAIR_SPACE = 0x200a;
+const LINE_SEPARATOR = 0x2028;
+const PARAGRAPH_SEPARATOR = 0x2029;
+const NARROW_NO_BREAK_SPACE = 0x202f;
+const MEDIUM_MATHEMATICAL_SPACE = 0x205f;
+const IDEOGRAPHIC_SPACE = 0x3000;
+const BYTE_ORDER_MARK = 0xfeff;
 const ASCII_LOWER_BIT = 32;
 const LATIN1_MAX = 255;
-const MAX_EXACT_DIGITS = 15;
+const ESCAPED_QUOTE = '\\"';
 
 const scalar = (operator: ParsedOperator): OperatorConfig => ({ operator, parser: parseValue });
 const list = (operator: ParsedOperator): OperatorConfig => ({ operator, parser: parseList });
@@ -97,36 +110,46 @@ function pack(source: string, end: number): number {
 }
 
 function parseValue(source: string, start: number, end: number): Primitive | undefined {
-  start = skipSpace(source, start, end);
-  end = trimSpaceEnd(source, start, end);
-  const int = readExactInteger(source, start, end);
-  if (int === int) {
-    return int;
-  }
-  const str = source.slice(start, end).trim();
-  return str === "" ? undefined : parseTrimmed(str);
+  start = skipWhiteSpace(source, start, end);
+  end = trimWhiteSpaceEnd(source, start, end);
+  return start === end ? undefined : readItem(source, start, end);
 }
 
 function parseList(source: string, start: number, end: number): Primitive[] {
+  const quote = source.indexOf('"', start);
+  if (quote === -1 || quote >= end) {
+    return parseUnquotedList(source, start, end);
+  }
   const out: Primitive[] = [];
   let from = skipSpace(source, start, end);
   for (;;) {
     const stop = itemEnd(source, from, end);
-    const to = trimSpaceEnd(source, from, stop);
-    const int = readExactInteger(source, from, to);
-    if (int === int) {
-      out.push(int);
-    } else {
-      const part = source.slice(from, to).trim();
-      if (part !== "") {
-        out.push(parseTrimmed(part));
-      }
+    const itemStart = skipWhiteSpace(source, from, stop);
+    const itemStop = trimWhiteSpaceEnd(source, itemStart, stop);
+    if (itemStart !== itemStop) {
+      out.push(readItem(source, itemStart, itemStop));
     }
     if (stop === end) {
       return out;
     }
     from = skipSpace(source, stop + 1, end);
   }
+}
+
+function parseUnquotedList(source: string, start: number, end: number): Primitive[] {
+  const out: Primitive[] = [];
+  let from = start;
+  for (let i = start; i <= end; i++) {
+    if (i === end || source.charCodeAt(i) === COMMA) {
+      const itemStart = skipWhiteSpace(source, from, i);
+      const itemStop = trimWhiteSpaceEnd(source, itemStart, i);
+      if (itemStart !== itemStop) {
+        out.push(readUnquotedItem(source, itemStart, itemStop));
+      }
+      from = i + 1;
+    }
+  }
+  return out;
 }
 
 function parseBetween(source: string, start: number, end: number, field: string): Primitive[] | undefined {
@@ -138,23 +161,22 @@ function parseBetween(source: string, start: number, end: number, field: string)
   if (comma === end || itemEnd(source, skipSpace(source, comma + 1, end), end) !== end) {
     throw new FilterError("$between operator requires exactly 2 values", field, source);
   }
-  let low = parseValue(source, from, comma);
-  let high = parseValue(source, comma + 1, end);
+  const low = parseValue(source, from, comma);
+  const high = parseValue(source, comma + 1, end);
 
   if (low === undefined || high === undefined) {
     throw new FilterError("$between operator requires exactly 2 values", field, source);
   }
-  if (low === null || high === null || typeof low === "boolean" || typeof high === "boolean") {
+  if (typeof low !== "string" || typeof high !== "string") {
     throw new FilterError("$between operator received an unsupported value type (boolean or null)", field, source);
   }
-  if (typeof low === "bigint" || typeof high === "bigint") {
-    low = toBigIntBound(low, field, source);
-    high = toBigIntBound(high, field, source);
+  const lowNumber = readDecimal(low);
+  const highNumber = readDecimal(high);
+  const numeric = lowNumber === lowNumber;
+  if (numeric !== (highNumber === highNumber)) {
+    throw new FilterError("$between operator values must both be numeric or both be non-numeric", field, source);
   }
-  if (typeof low !== typeof high) {
-    throw new FilterError("$between operator values must be of the same type", field, source);
-  }
-  if (low > high) {
+  if (numeric ? lowNumber > highNumber : low > high) {
     throw new FilterError("First value in $between must be less than or equal to second value", field, source);
   }
   return [low, high];
@@ -188,8 +210,15 @@ function skipSpace(source: string, start: number, end: number): number {
   return start;
 }
 
-function trimSpaceEnd(source: string, start: number, end: number): number {
-  while (end > start && isSpace(source.charCodeAt(end - 1))) {
+function skipWhiteSpace(source: string, start: number, end: number): number {
+  while (start < end && isWhiteSpace(source.charCodeAt(start))) {
+    start++;
+  }
+  return start;
+}
+
+function trimWhiteSpaceEnd(source: string, start: number, end: number): number {
+  while (end > start && isWhiteSpace(source.charCodeAt(end - 1))) {
     end--;
   }
   return end;
@@ -199,102 +228,68 @@ function isSpace(c: number): boolean {
   return c <= SPACE && (c === SPACE || (c >= TAB && c <= CARRIAGE_RETURN));
 }
 
+function isWhiteSpace(c: number): boolean {
+  if (c <= SPACE) {
+    return c === SPACE || (c >= TAB && c <= CARRIAGE_RETURN);
+  }
+  return c >= NO_BREAK_SPACE && (
+    c === NO_BREAK_SPACE ||
+    c === OGHAM_SPACE ||
+    (c >= EN_QUAD && c <= HAIR_SPACE) ||
+    c === LINE_SEPARATOR ||
+    c === PARAGRAPH_SEPARATOR ||
+    c === NARROW_NO_BREAK_SPACE ||
+    c === MEDIUM_MATHEMATICAL_SPACE ||
+    c === IDEOGRAPHIC_SPACE ||
+    c === BYTE_ORDER_MARK
+  );
+}
+
 function isDigit(c: number): boolean {
   return c >= ZERO && c <= NINE;
 }
 
-function toBigIntBound(value: string | number | bigint, field: string, source: string): string | bigint {
-  if (typeof value !== "number") {
-    return value;
-  }
-  if (!Number.isInteger(value)) {
-    throw new FilterError("$between operator cannot combine a bigint with a non-integer number", field, source);
-  }
-  return BigInt(value);
-}
-
-function readExactInteger(source: string, start: number, end: number): number {
-  const negative = source.charCodeAt(start) === MINUS;
-  let i = negative ? start + 1 : start;
-  if (i >= end || end - i > MAX_EXACT_DIGITS) {
-    return NaN;
-  }
-  let value = 0;
-  for (; i < end; i++) {
-    const digit = source.charCodeAt(i) - ZERO;
-    if (digit >>> 0 > 9) {
-      return NaN;
-    }
-    value = value * 10 + digit;
-  }
-  return negative ? -value : value;
-}
-
-function parseTrimmed(str: string): Primitive {
-  const quoted = readEdgeQuotes(str);
-  if (quoted !== null) {
-    return quoted;
-  }
-
-  const first = str.charCodeAt(0);
-  if (isDigit(first) || (first === MINUS && isDigit(str.charCodeAt(1)))) {
-    if (hasRadixPrefix(str)) {
-      return str;
-    }
-    if (isBigIntLiteral(str)) {
-      return BigInt(str.slice(0, -1));
-    }
-    const num = Number(str);
-    if (Number.isFinite(num) && (!Number.isInteger(num) || Number.isSafeInteger(num))) {
-      return num;
-    }
-    return str;
-  }
-
-  switch (str) {
-    case "true": return true;
-    case "false": return false;
-    case "null": return null;
-  }
-  return str;
-}
-
-function readEdgeQuotes(s: string): string | null {
-  const len = s.length;
-  if (len < 2) {
-    return null;
-  }
-  const first = s.charCodeAt(0);
-  const last = s.charCodeAt(len - 1);
-  if (first === QUOTE && last === QUOTE && s.charCodeAt(len - 2) !== BACKSLASH) {
-    return s.slice(1, len - 1);
+function readItem(source: string, start: number, end: number): Primitive {
+  const len = end - start;
+  const first = source.charCodeAt(start);
+  const last = source.charCodeAt(end - 1);
+  if (len >= 2 && first === QUOTE && last === QUOTE && source.charCodeAt(end - 2) !== BACKSLASH) {
+    const inner = source.slice(start + 1, end - 1);
+    return inner.indexOf(ESCAPED_QUOTE) === -1 ? inner : inner.replaceAll(ESCAPED_QUOTE, '"');
   }
   if (
     len >= 4 &&
-    first === BACKSLASH && s.charCodeAt(1) === QUOTE &&
-    s.charCodeAt(len - 2) === BACKSLASH && last === QUOTE
+    first === BACKSLASH && source.charCodeAt(start + 1) === QUOTE &&
+    source.charCodeAt(end - 2) === BACKSLASH && last === QUOTE
   ) {
-    return '"' + s.slice(2, len - 2) + '"';
+    return '"' + source.slice(start + 2, end - 2) + '"';
   }
-  return null;
+  return readUnquotedItem(source, start, end);
 }
 
-function isBigIntLiteral(s: string): boolean {
-  const last = s.length - 1;
-  if (last < 1 || s.charCodeAt(last) !== LOWER_N) {
-    return false;
-  }
-  let i = s.charCodeAt(0) === MINUS ? 1 : 0;
-  if (i === last) {
-    return false;
-  }
-  for (; i < last; i++) {
-    const c = s.charCodeAt(i);
-    if (!isDigit(c)) {
-      return false;
+function readUnquotedItem(source: string, start: number, end: number): Primitive {
+  const len = end - start;
+  if (len === 4) {
+    const first = source.charCodeAt(start);
+    if (first === LOWER_T && source.startsWith("true", start)) {
+      return true;
     }
+    if (first === LOWER_N && source.startsWith("null", start)) {
+      return null;
+    }
+  } else if (len === 5 && source.charCodeAt(start) === LOWER_F && source.startsWith("false", start)) {
+    return false;
   }
-  return true;
+  return source.slice(start, end);
+}
+
+function readDecimal(s: string): number {
+  const first = s.charCodeAt(0);
+  if (!(isDigit(first) || (first === MINUS && isDigit(s.charCodeAt(1)))) || hasRadixPrefix(s)) {
+    return NaN;
+  }
+  const num = Number(s);
+  return Number.isFinite(num) ? num : NaN;
 }
 
 function hasRadixPrefix(s: string): boolean {

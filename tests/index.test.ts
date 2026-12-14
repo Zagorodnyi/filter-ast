@@ -355,7 +355,7 @@ describe("Filter Transformation", () => {
           {
             field: "valid",
             operator: "eq",
-            value: 123,
+            value: "123",
           },
           {
             field: "invalid",
@@ -404,9 +404,9 @@ describe("Filter Transformation", () => {
           { field: "inEmpty", operator: "in", value: [] },
           { field: "inBlank", operator: "in", value: [] },
           { field: "inCommaOnly", operator: "in", value: [] },
-          { field: "inTrailing", operator: "in", value: [1] },
-          { field: "inLeading", operator: "in", value: [1] },
-          { field: "inMiddle", operator: "in", value: [1, 2] },
+          { field: "inTrailing", operator: "in", value: ["1"] },
+          { field: "inLeading", operator: "in", value: ["1"] },
+          { field: "inMiddle", operator: "in", value: ["1", "2"] },
           { field: "inQuotedEmpty", operator: "in", value: [""] },
           { field: "inQuotedBlank", operator: "in", value: [" "] },
           { field: "notInEmpty", operator: "not_in", value: [] },
@@ -422,44 +422,31 @@ describe("Filter Transformation", () => {
     );
   });
 
-  test("numeric-looking values coerce with the unified number rule", () => {
-    const filter = {
-      idsIn: "$in(007,0,123)",
-      idNe: "$ne(007)",
-      idEq: "$eq(123)",
-    };
-
-    const expected = [
-      {
-        joinLogic: "and",
-        conditions: [
-          {
-            field: "idsIn",
-            operator: "in",
-            value: [7, 0, 123],
-          },
-          {
-            field: "idNe",
-            operator: "ne",
-            value: 7,
-          },
-          {
-            field: "idEq",
-            operator: "eq",
-            value: 123,
-          },
-        ],
-      },
-    ];
-
+  test("numeric text stays a string, leading zeros included", () => {
     assert.deepStrictEqual(
-      buildAbstractFilterTree(filter),
-      expected,
-      "Leading-zero numbers must coerce to numbers unless quoted",
+      buildAbstractFilterTree({
+        idsIn: "$in(007,0,123)",
+        idNe: "$ne(007)",
+        idEq: "$eq(123)",
+        zeroPadded: "$eq(0088664)",
+        plain: "$eq(1188744)",
+      }),
+      [
+        {
+          joinLogic: "and",
+          conditions: [
+            { field: "idsIn", operator: "in", value: ["007", "0", "123"] },
+            { field: "idNe", operator: "ne", value: "007" },
+            { field: "idEq", operator: "eq", value: "123" },
+            { field: "zeroPadded", operator: "eq", value: "0088664" },
+            { field: "plain", operator: "eq", value: "1188744" },
+          ],
+        },
+      ],
     );
   });
 
-  test("quoted values escape coercion, escaped quotes stay literal", () => {
+  test("quoted values escape literals, escaped quotes stay literal", () => {
     const filter = {
       quotedNum: '$eq("123")',
       quotedBool: '$eq("true")',
@@ -476,7 +463,7 @@ describe("Filter Transformation", () => {
         conditions: [
           { field: "quotedNum", operator: "eq", value: "123" },
           { field: "quotedBool", operator: "eq", value: "true" },
-          { field: "inMix", operator: "in", value: ["007", 7, "true"] },
+          { field: "inMix", operator: "in", value: ["007", "7", "true"] },
           { field: "escaped", operator: "eq", value: '"123"' },
           { field: "notInStr", operator: "not_in", value: ["1", "2"] },
           { field: "halfOpen", operator: "eq", value: '"123' },
@@ -492,7 +479,7 @@ describe("Filter Transformation", () => {
     );
   });
 
-  test("comparison operators: strict numbers, strings untouched", () => {
+  test("comparison operators keep numeric text as written", () => {
     const filter = {
       int: "$gt(5)",
       neg: "$gte(-3)",
@@ -518,13 +505,13 @@ describe("Filter Transformation", () => {
       {
         joinLogic: "and",
         conditions: [
-          { field: "int", operator: "gt", value: 5 },
-          { field: "neg", operator: "gte", value: -3 },
-          { field: "float", operator: "lt", value: 1.5 },
-          { field: "exp", operator: "lte", value: 1000 },
+          { field: "int", operator: "gt", value: "5" },
+          { field: "neg", operator: "gte", value: "-3" },
+          { field: "float", operator: "lt", value: "1.5" },
+          { field: "exp", operator: "lte", value: "1e3" },
           { field: "hex", operator: "gt", value: "0x10" },
-          { field: "padded", operator: "gt", value: 7 },
-          { field: "leadingZero", operator: "gt", value: 7 },
+          { field: "padded", operator: "gt", value: "7" },
+          { field: "leadingZero", operator: "gt", value: "007" },
           { field: "isoDate", operator: "gt", value: "2024-01-01" },
           { field: "isoDateTime", operator: "gte", value: "2024-01-01T10:20:30Z" },
           { field: "isoSpace", operator: "lt", value: "2024-01-01 10:00" },
@@ -561,7 +548,7 @@ describe("Filter Transformation", () => {
       { joinLogic: "and", conditions: [{ field: "s", operator: "between", value: ["abc", "xyz"] }] },
     ]);
 
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,abc)" }), /same type/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,abc)" }), /both be numeric/);
     assert.throws(() => buildAbstractFilterTree({ x: "$between(5,1)" }), /less than or equal/);
     assert.throws(() => buildAbstractFilterTree({ x: "$between(1,2,3)" }), /exactly 2 values/);
     assert.throws(() => buildAbstractFilterTree({ x: "$between(,)" }), /exactly 2 values/);
@@ -571,12 +558,11 @@ describe("Filter Transformation", () => {
     assert.deepStrictEqual(buildAbstractFilterTree({ s: '$between("","")' }), [
       { joinLogic: "and", conditions: [{ field: "s", operator: "between", value: ["", ""] }] },
     ]);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,9007199254740993)" }), /same type/);
 
     assert.throws(() => buildAbstractFilterTree({ x: "$between(true,false)" }), /unsupported/);
     assert.throws(() => buildAbstractFilterTree({ x: "$between(null,null)" }), /unsupported/);
     assert.throws(() => buildAbstractFilterTree({ x: "$between(1,null)" }), /unsupported/);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(undefined,1)" }), /same type/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(undefined,1)" }), /both be numeric/);
     assert.deepStrictEqual(buildAbstractFilterTree({ s: "$between(undefined,zzz)" }), [
       { joinLogic: "and", conditions: [{ field: "s", operator: "between", value: ["undefined", "zzz"] }] },
     ]);
@@ -587,8 +573,7 @@ describe("Filter Transformation", () => {
       ["$between(1,2,3)", /exactly 2 values/],
       ["$between(,5)", /exactly 2 values/],
       ["$between(true,1)", /unsupported/],
-      ["$between(1.5,10n)", /non-integer/],
-      ["$between(1,abc)", /same type/],
+      ["$between(1,abc)", /both be numeric/],
       ["$between(5,1)", /less than or equal/],
     ] as const;
     for (const [value, message] of cases) {
@@ -605,31 +590,45 @@ describe("Filter Transformation", () => {
     }
   });
 
-  test("$between promotes to bigint when either side is bigint", () => {
+  test("$between orders numeric text by value and keeps it as written", () => {
     assert.deepStrictEqual(
       buildAbstractFilterTree({
-        a: "$between(1,9007199254740993n)",
-        b: "$between(-5,0n)",
-        c: "$between(9007199254740993n,10000000000000000n)",
+        a: "$between(9,10)",
+        b: "$between(-5,1.5)",
+        c: "$between(999,1e3)",
+        d: '$between("9","10")',
+        e: "$between(007,10)",
+        f: "$between(1,9007199254740993)",
+        g: "$between( -2 , 10 )",
+        h: "$between(-0.5,1)",
       }),
       [
         {
           joinLogic: "and",
           conditions: [
-            { field: "a", operator: "between", value: [1n, 9007199254740993n] },
-            { field: "b", operator: "between", value: [-5n, 0n] },
-            { field: "c", operator: "between", value: [9007199254740993n, 10000000000000000n] },
+            { field: "a", operator: "between", value: ["9", "10"] },
+            { field: "b", operator: "between", value: ["-5", "1.5"] },
+            { field: "c", operator: "between", value: ["999", "1e3"] },
+            { field: "d", operator: "between", value: ["9", "10"] },
+            { field: "e", operator: "between", value: ["007", "10"] },
+            { field: "f", operator: "between", value: ["1", "9007199254740993"] },
+            { field: "g", operator: "between", value: ["-2", "10"] },
+            { field: "h", operator: "between", value: ["-0.5", "1"] },
           ],
         },
       ],
     );
 
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(9007199254740993n,9007199254740992n)" }), /less than or equal/);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(10n,1)" }), /less than or equal/);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(1.5,10n)" }), /non-integer/);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(abc,10n)" }), /same type/);
-    assert.throws(() => buildAbstractFilterTree({ x: '$between("1",10n)' }), /same type/);
-    assert.throws(() => buildAbstractFilterTree({ x: "$between(true,1n)" }), /unsupported/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(10,9)" }), /less than or equal/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1e3,999)" }), /less than or equal/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(9007199254740993,1)" }), /less than or equal/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,10n)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,0x10)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,Infinity)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(1,1e400)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(-.5,1)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(+1,2)" }), /both be numeric/);
+    assert.throws(() => buildAbstractFilterTree({ x: "$between(true,1)" }), /unsupported/);
   });
 
   test("string operators pass values through the primitive parser", () => {
@@ -653,15 +652,15 @@ describe("Filter Transformation", () => {
           { field: "contains", operator: "contains", value: "x" },
           { field: "containsCommas", operator: "contains", value: "1,2" },
           { field: "has", operator: "has", value: "tag" },
-          { field: "hasNum", operator: "has", value: 5 },
-          { field: "not", operator: "not", value: 5 },
-          { field: "ne", operator: "ne", value: 5 },
+          { field: "hasNum", operator: "has", value: "5" },
+          { field: "not", operator: "not", value: "5" },
+          { field: "ne", operator: "ne", value: "5" },
         ],
       },
     ]);
   });
 
-  test("string operators coerce values with the unified rule", () => {
+  test("string operators keep numeric text as written", () => {
     assert.deepStrictEqual(
       buildAbstractFilterTree({
         like: "$like(007)",
@@ -675,10 +674,10 @@ describe("Filter Transformation", () => {
         {
           joinLogic: "and",
           conditions: [
-            { field: "like", operator: "like", value: 7 },
-            { field: "contains", operator: "contains", value: 1000 },
+            { field: "like", operator: "like", value: "007" },
+            { field: "contains", operator: "contains", value: "1e3" },
             { field: "has", operator: "has", value: "0x10" },
-            { field: "not", operator: "not", value: 7 },
+            { field: "not", operator: "not", value: "007" },
             { field: "likePattern", operator: "like", value: "007%" },
             { field: "likeQuoted", operator: "like", value: "007" },
           ],
@@ -687,7 +686,7 @@ describe("Filter Transformation", () => {
     );
   });
 
-  test("list operators coerce literals and numbers per element", () => {
+  test("list operators coerce literals per element", () => {
     assert.deepStrictEqual(
       buildAbstractFilterTree({
         in: '$in(true,null,007,false,undefined,"null")',
@@ -697,7 +696,7 @@ describe("Filter Transformation", () => {
         {
           joinLogic: "and",
           conditions: [
-            { field: "in", operator: "in", value: [true, null, 7, false, "undefined", "null"] },
+            { field: "in", operator: "in", value: [true, null, "007", false, "undefined", "null"] },
             { field: "notIn", operator: "not_in", value: [false, "0x10", "9007199254740993"] },
           ],
         },
@@ -736,9 +735,9 @@ describe("Filter Transformation", () => {
             { field: "eqPlus", operator: "eq", value: "+1" },
             { field: "gtNumPrefix", operator: "gt", value: "1.5abc" },
             { field: "eqUnsafe", operator: "eq", value: "9007199254740993" },
-            { field: "inUnsafe", operator: "in", value: ["9007199254740993", 1] },
+            { field: "inUnsafe", operator: "in", value: ["9007199254740993", "1"] },
             { field: "gteUnsafe", operator: "gte", value: "9007199254740993" },
-            { field: "eqMaxSafe", operator: "eq", value: 9007199254740991 },
+            { field: "eqMaxSafe", operator: "eq", value: "9007199254740991" },
             { field: "eqHuge", operator: "eq", value: "1e30" },
             { field: "gteBool", operator: "gte", value: true },
             { field: "ltNull", operator: "lt", value: null },
@@ -790,11 +789,11 @@ describe("Filter Transformation", () => {
             { field: "hexBigInt", operator: "eq", value: "0x10n" },
             { field: "quotedHex", operator: "eq", value: "0x10" },
             { field: "likeHex", operator: "like", value: "0x10%" },
-            { field: "inHex", operator: "in", value: ["0x1", "0b1", "0o1", 1] },
+            { field: "inHex", operator: "in", value: ["0x1", "0b1", "0o1", "1"] },
             { field: "betweenHex", operator: "between", value: ["0x01", "0xff"] },
-            { field: "zero", operator: "eq", value: 0 },
-            { field: "zeroFloat", operator: "eq", value: 0.5 },
-            { field: "zeroExp", operator: "eq", value: 0 },
+            { field: "zero", operator: "eq", value: "0" },
+            { field: "zeroFloat", operator: "eq", value: "0.5" },
+            { field: "zeroExp", operator: "eq", value: "0e3" },
           ],
         },
       ],
@@ -808,36 +807,22 @@ describe("Filter Transformation", () => {
     );
   });
 
-  test("bigint literals with n suffix", () => {
+  test("n suffix stays text", () => {
     assert.deepStrictEqual(
       buildAbstractFilterTree({
         big: "$eq(123n)",
-        small: "$eq(5n)",
-        leadingZero: "$eq(007n)",
         negative: "$eq(-9007199254740993n)",
-        gte: "$gte(9007199254740993n)",
         quoted: '$eq("123n")',
-        fraction: "$eq(1.5n)",
-        exponent: "$eq(1e3n)",
-        letters: "$eq(12an)",
-        signOnly: "$eq(-n)",
         list: '$in(1,2n,"3n")',
       }),
       [
         {
           joinLogic: "and",
           conditions: [
-            { field: "big", operator: "eq", value: 123n },
-            { field: "small", operator: "eq", value: 5n },
-            { field: "leadingZero", operator: "eq", value: 7n },
-            { field: "negative", operator: "eq", value: -9007199254740993n },
-            { field: "gte", operator: "gte", value: 9007199254740993n },
+            { field: "big", operator: "eq", value: "123n" },
+            { field: "negative", operator: "eq", value: "-9007199254740993n" },
             { field: "quoted", operator: "eq", value: "123n" },
-            { field: "fraction", operator: "eq", value: "1.5n" },
-            { field: "exponent", operator: "eq", value: "1e3n" },
-            { field: "letters", operator: "eq", value: "12an" },
-            { field: "signOnly", operator: "eq", value: "-n" },
-            { field: "list", operator: "in", value: [1, 2n, "3n"] },
+            { field: "list", operator: "in", value: ["1", "2n", "3n"] },
           ],
         },
       ],
@@ -860,21 +845,21 @@ describe("Filter Transformation", () => {
     assert.equal(api.joinOr, QueryHelpers.joinOr);
   });
 
-  test("primitive coercion accepts finite, precise numbers", () => {
+  test("only true, false and null become literals", () => {
     const filter = {
-      negZero: "$eq(-0)", // strict Number(), -0 is a safe integer
+      negZero: "$eq(-0)",
       infinity: "$eq(Infinity)",
-      negInfinity: "$eq(-Infinity)", // numeric lead char, rejected by isFinite
+      negInfinity: "$eq(-Infinity)",
       nan: "$eq(NaN)",
-      exponent: "$eq(1e3)", // strict Number() accepts exponent notation
-      trailingZero: "$eq(1.50)", // strict Number() drops the trailing zero
+      exponent: "$eq(1e3)",
+      trailingZero: "$eq(1.50)",
       float: "$eq(1.5)",
       zero: "$eq(0)",
-      plusSigned: "$eq(+1)", // '+' is not a numeric lead char
+      plusSigned: "$eq(+1)",
       quotedSpace: '$eq(" ")',
       bool: "$eq(true)",
       nullish: "$eq(null)",
-      undef: "$eq(undefined)", // not a literal, stays a string
+      undef: "$eq(undefined)",
       quotedUndef: '$eq("undefined")',
       neUndef: "$ne(undefined)",
     };
@@ -883,14 +868,14 @@ describe("Filter Transformation", () => {
       {
         joinLogic: "and",
         conditions: [
-          { field: "negZero", operator: "eq", value: -0 },
+          { field: "negZero", operator: "eq", value: "-0" },
           { field: "infinity", operator: "eq", value: "Infinity" },
           { field: "negInfinity", operator: "eq", value: "-Infinity" },
           { field: "nan", operator: "eq", value: "NaN" },
-          { field: "exponent", operator: "eq", value: 1000 },
-          { field: "trailingZero", operator: "eq", value: 1.5 },
-          { field: "float", operator: "eq", value: 1.5 },
-          { field: "zero", operator: "eq", value: 0 },
+          { field: "exponent", operator: "eq", value: "1e3" },
+          { field: "trailingZero", operator: "eq", value: "1.50" },
+          { field: "float", operator: "eq", value: "1.5" },
+          { field: "zero", operator: "eq", value: "0" },
           { field: "plusSigned", operator: "eq", value: "+1" },
           { field: "quotedSpace", operator: "eq", value: " " },
           { field: "bool", operator: "eq", value: true },
@@ -904,6 +889,23 @@ describe("Filter Transformation", () => {
 
     // Empty payload is dropped for every non-list operator; a group left empty is dropped too
     assert.deepStrictEqual(buildAbstractFilterTree({ a: "$eq()", b: "$like()", c: "$between()" }), []);
+  });
+
+  test("bare arrays become in conditions with elements untouched", () => {
+    const mixed = ["007", 7, null, true];
+    const actual = buildAbstractFilterTree({ ids: [1, 2, 3], mixed, empty: [] });
+
+    assert.deepStrictEqual(actual, [
+      {
+        joinLogic: "and",
+        conditions: [
+          { field: "ids", operator: "in", value: [1, 2, 3] },
+          { field: "mixed", operator: "in", value: ["007", 7, null, true] },
+          { field: "empty", operator: "in", value: [] },
+        ],
+      },
+    ]);
+    assert.equal((actual[0].conditions as any[])[1].value, mixed);
   });
 
   test("bare values are passed through untouched", () => {
@@ -932,7 +934,7 @@ describe("Filter Transformation", () => {
           { field: "bool", operator: "eq", value: true },
           { field: "nul", operator: "eq", value: null },
           { field: "date", operator: "eq", value: date },
-          { field: "arr", operator: "eq", value: arr },
+          { field: "arr", operator: "in", value: arr },
           // { field: "obj", operator: "eq", value: obj },
           { field: "emptyStr", operator: "eq", value: "" },
           { field: "str", operator: "eq", value: "plain" },
@@ -967,15 +969,15 @@ describe("Filter Transformation", () => {
       {
         joinLogic: "and",
         conditions: [
-          { field: "spaced", operator: "in", value: [1, 2] },
+          { field: "spaced", operator: "in", value: ["1", "2"] },
           { field: "quotedComma", operator: "in", value: ["a,b", "c"] },
-          { field: "escapedInside", operator: "in", value: ['a\\"b,c', "d"] },
-          { field: "spacedQuoted", operator: "in", value: ["x, y", 1] },
-          { field: "tabbedQuoted", operator: "in", value: ["x,y", 1] },
+          { field: "escapedInside", operator: "in", value: ['a"b,c', "d"] },
+          { field: "spacedQuoted", operator: "in", value: ["x, y", "1"] },
+          { field: "tabbedQuoted", operator: "in", value: ["x,y", "1"] },
           { field: "escapedEdges", operator: "in", value: ['\\"a', 'b\\"', "c"] },
           { field: "unterminated", operator: "in", value: ['"a', "b"] },
           { field: "textAfterQuote", operator: "in", value: ['"a"b', "c"] },
-          { field: "mixedQuotes", operator: "in", value: ["007", 7, "true"] },
+          { field: "mixedQuotes", operator: "in", value: ["007", "7", "true"] },
           { field: "notIn", operator: "not_in", value: ["a,b", "c,d"] },
           { field: "between", operator: "between", value: ["a,b", "c,d"] },
         ],
@@ -983,6 +985,33 @@ describe("Filter Transformation", () => {
     ]);
     assert.throws(() => buildAbstractFilterTree({ a: '$between("1,2")' }), /exactly 2 values/);
     assert.throws(() => buildAbstractFilterTree({ a: '$between(1,"2,3",4)' }), /exactly 2 values/);
+  });
+
+  test("escaped quotes inside a quoted value become plain quotes", () => {
+    const filter = {
+      inItem: '$in("a\\"b@x.io",c)',
+      eqValue: '$eq("say \\"hi\\"")',
+      spaced: '$eq(" a\\"b ")',
+      wrapped: '$eq("\\"x\\"")',
+      otherBackslash: '$eq("C:\\\\dir\\n")',
+      doubledBackslash: '$eq("a\\\\"b")',
+      unquoted: '$eq(a\\"b)',
+    };
+
+    assert.deepStrictEqual(buildAbstractFilterTree(filter), [
+      {
+        joinLogic: "and",
+        conditions: [
+          { field: "inItem", operator: "in", value: ['a"b@x.io', "c"] },
+          { field: "eqValue", operator: "eq", value: 'say "hi"' },
+          { field: "spaced", operator: "eq", value: ' a"b ' },
+          { field: "wrapped", operator: "eq", value: '"x"' },
+          { field: "otherBackslash", operator: "eq", value: "C:\\\\dir\\n" },
+          { field: "doubledBackslash", operator: "eq", value: 'a\\"b' },
+          { field: "unquoted", operator: "eq", value: 'a\\"b' },
+        ],
+      },
+    ]);
   });
 
   test("malformed operator syntax is matched literally, never dropped", () => {
@@ -1153,8 +1182,6 @@ describe("Filter Transformation", () => {
   });
 
   test("neither infinity coerces to a number", () => {
-    // No SQL dialect has an infinite numeric literal. '-Infinity' starts with a numeric
-    // lead char and Number() accepts it, so it needs the explicit isFinite guard.
     assert.deepStrictEqual(buildAbstractFilterTree({ a: "$eq(-Infinity)", b: "$eq(Infinity)" }), [
       {
         joinLogic: "and",
@@ -1287,55 +1314,47 @@ describe("Filter Transformation", () => {
     );
   });
 
-  test("integer fast path matches the general number rule", () => {
+  test("Unicode whitespace is trimmed like String.prototype.trim", () => {
+    assert.deepStrictEqual(
+      buildAbstractFilterTree({
+        scalar: "$eq(\u00a0x\u3000)",
+        plainList: "$in(\u2028a\u00a0,\ufeffb\u202f,\u2000)",
+        quotedList: '$in("q",\u00a0a\u205f)',
+        between: "$between(\u1680 1,2\u200a)",
+      }),
+      [
+        {
+          joinLogic: "and",
+          conditions: [
+            { field: "scalar", operator: "eq", value: "x" },
+            { field: "plainList", operator: "in", value: ["a", "b"] },
+            { field: "quotedList", operator: "in", value: ["q", "a"] },
+            { field: "between", operator: "between", value: ["1", "2"] },
+          ],
+        },
+      ],
+    );
+  });
+
+  test("payload padding is trimmed, numeric text is kept as written", () => {
     const [root] = buildAbstractFilterTree({
-      zero: "$eq(0)",
-      negativeZero: "$eq(-0)",
       padded: "$eq(  42  )",
       tabbed: "$eq(\t42\t)",
-      digits15: "$eq(999999999999999)",
-      digits16: "$eq(9007199254740991)",
       unsafe16: "$eq(9007199254740993)",
-      negative15: "$eq(-999999999999999)",
       minusOnly: "$eq(-)",
       list: "$in( 1 ,\t2\t, -3,007 , ,4.5)",
-      between: "$between( -2 , 10 )",
     });
 
     assert.deepStrictEqual(root.conditions, [
-      { field: "zero", operator: "eq", value: 0 },
-      { field: "negativeZero", operator: "eq", value: -0 },
-      { field: "padded", operator: "eq", value: 42 },
-      { field: "tabbed", operator: "eq", value: 42 },
-      { field: "digits15", operator: "eq", value: 999999999999999 },
-      { field: "digits16", operator: "eq", value: 9007199254740991 },
+      { field: "padded", operator: "eq", value: "42" },
+      { field: "tabbed", operator: "eq", value: "42" },
       { field: "unsafe16", operator: "eq", value: "9007199254740993" },
-      { field: "negative15", operator: "eq", value: -999999999999999 },
       { field: "minusOnly", operator: "eq", value: "-" },
-      { field: "list", operator: "in", value: [1, 2, -3, 7, 4.5] },
-      { field: "between", operator: "between", value: [-2, 10] },
+      { field: "list", operator: "in", value: ["1", "2", "-3", "007", "4.5"] },
     ]);
-    assert.ok(Object.is((root.conditions[1] as { value: number }).value, -0));
   });
 
-  test("a minus sign starts a number only when a digit follows", () => {
-    const [root] = buildAbstractFilterTree({
-      dot: "$eq(.5)",
-      minusDot: "$eq(-.5)",
-      minusDotExp: "$eq(-.5e1)",
-      minusDotBigInt: "$eq(-.5n)",
-      minusHalf: "$eq(-0.5)",
-      minusInt: "$eq(-5)",
-      minusBigInt: "$eq(-5n)",
-      list: "$in(-.5,-0.5,.5)",
-    });
 
-    assert.deepStrictEqual(
-      root.conditions.map((c) => (c as { value: unknown }).value),
-      [".5", "-.5", "-.5e1", "-.5n", -0.5, -5, -5n, ["-.5", -0.5, ".5"]],
-    );
-    assert.throws(() => buildAbstractFilterTree({ a: "$between(-.5,1)" }), /same type/);
-  });
 
   test("blank payload drops the condition, quoted blank is a value", () => {
     assert.deepStrictEqual(

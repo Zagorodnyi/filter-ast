@@ -28,21 +28,23 @@ function buildGroup(filter: Record<PropertyKey, unknown>): FilterGroup | undefin
     }
     const value = filter[field];
 
-    if (typeof value === "string" && value.charCodeAt(0) === DOLLAR) {
-      const open = value.indexOf("(");
-      const close = value.length - 1;
-      const op = open === -1 || value.charCodeAt(close) !== CLOSE_PAREN ? undefined : resolveOperator(value, open);
-      if (op !== undefined) {
-        const parsed = op.parser(value, open + 1, close, field);
-        if (parsed !== undefined) {
-          conditions.push({ field, operator: op.operator, value: parsed });
+    if (typeof value === "string") {
+      if (value.charCodeAt(0) === DOLLAR) {
+        const open = value.indexOf("(");
+        const close = value.length - 1;
+        const op = open === -1 || value.charCodeAt(close) !== CLOSE_PAREN ? undefined : resolveOperator(value, open);
+        if (op !== undefined) {
+          const parsed = op.parser(value, open + 1, close, field);
+          if (parsed !== undefined) {
+            conditions.push({ field, operator: op.operator, value: parsed });
+          }
+          continue;
         }
-        continue;
       }
-    } else if (value === undefined) {
-      continue;
+      conditions.push({ field, operator: "eq", value });
+    } else if (value !== undefined) {
+      conditions.push({ field, operator: Array.isArray(value) ? "in" : "eq", value });
     }
-    conditions.push({ field, operator: "eq", value });
   }
 
   const symbols = Object.getOwnPropertySymbols(filter);
